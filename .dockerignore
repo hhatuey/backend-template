@@ -1,0 +1,13 @@
+node_modules
+dist
+.env
+.env.*
+!.env.example
+.git
+.gitignore
+npm-debug.log
+*.log
+.vscode
+.idea
+k8s
+README.md

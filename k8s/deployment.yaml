@@ -1,0 +1,83 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: backend-api
+  template:
+    metadata:
+      labels:
+        app: backend-api
+    spec:
+      # Must exceed SHUTDOWN_TIMEOUT_MS (10s default) + the pre-shutdown
+      # delay (3s) with headroom, or k8s SIGKILLs the pod before the
+      # app's own force-exit logic gets a chance to run.
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: backend-api
+          image: your-registry/backend-api:latest # replace with your actual image
+          ports:
+            - containerPort: 3000
+          env:
+            - name: NODE_ENV
+              value: 'production'
+            - name: PORT
+              value: '3000'
+            - name: LOG_LEVEL
+              value: 'info'
+            - name: SHUTDOWN_TIMEOUT_MS
+              value: '10000'
+          # Liveness: restart the pod only if it's truly wedged.
+          # Deliberately lenient — a flaky liveness probe causes
+          # restart loops that make real problems harder to diagnose.
+          livenessProbe:
+            httpGet:
+              path: /api/health/live
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # Readiness: stop routing traffic without restarting.
+          # Checked more frequently since this is what actually
+          # protects users during rolling deploys and shutdowns.
+          readinessProbe:
+            httpGet:
+              path: /api/health/ready
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          resources:
+            requests:
+              cpu: '100m'
+              memory: '128Mi'
+            limits:
+              cpu: '500m'
+              memory: '256Mi'
+          # Runs as the non-root 'node' user baked into the image
+          # (see Dockerfile) — this just makes it explicit and blocks
+          # privilege escalation at the pod-security level too.
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+          # Some npm packages assume os.tmpdir() is writable even if
+          # your own code never touches disk. A read-only root fs
+          # without this can cause obscure EROFS errors from deep in
+          # a dependency, hours after you've forgotten you set it.
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+  strategy:
+    rollingUpdate:
+      maxUnavailable: 0 # never drop below `replicas` during a deploy
+      maxSurge: 1
+    type: RollingUpdate
